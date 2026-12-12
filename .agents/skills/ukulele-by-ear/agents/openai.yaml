@@ -1,0 +1,4 @@
+interface:
+  display_name: "ウクレレ耳コピ"
+  short_description: "原曲を最後まで聴き、主旋律と伴奏を聴き分けてウクレレ練習譜を作る"
+  default_prompt: "$ukulele-by-ear で原曲から主旋律とコードを耳コピして、ウクレレ練習アプリに追加して。"

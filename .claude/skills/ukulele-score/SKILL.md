@@ -12,6 +12,9 @@ description: ウクレレ練習アプリで使う楽譜 (コード譜) の JSON 
 形式の一次情報は [docs/score-format.md](../../../docs/score-format.md)、
 パーサは `src/core/score.ts`。食い違ったらコードが正しい。
 
+原曲の音を直接聴いて耳コピする依頼では、下の手順1に代えて
+[ukulele-by-ear](../../../.agents/skills/ukulele-by-ear/SKILL.md) で採譜し、照合元には原曲を記す。
+
 ## 手順
 
 1. **コードを用意する**

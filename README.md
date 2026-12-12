@@ -21,7 +21,9 @@ npm run dev      # http://localhost:5173/
 右上の「設定」にチューナーと、タイミング補正・検出感度を置いてある。
 
 コード進行の繰り返しのほか、`songs/*.json` に置いた曲をタイトルで選んで通して練習できる。
-ストロークを書くと1打ごとに採点する。楽譜は `.claude/skills/ukulele-score/` のスキルに書かせる。
+ストロークを書くと1打ごとに採点する。
+原曲を聴いて耳コピするときは [ukulele-by-ear](.agents/skills/ukulele-by-ear/SKILL.md)、
+コード譜を転記するときは [ukulele-score](.claude/skills/ukulele-score/SKILL.md) を使う。
 
 `main` に push すると GitHub Pages へ自動デプロイされる。
 
