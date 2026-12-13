@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { COUNT_IN, type TrainerEngine } from '../audio/engine';
 import type { CardVerdict } from '../core/report';
-import { hitsInRange, legatoInRange, placeRange, type Pick, type Timeline } from '../core/timeline';
+import { hitsInRange, legatoInRange, placeRange, type Pick, type Tech, type Timeline } from '../core/timeline';
 import { useFrame } from '../hooks/useEngine';
 import { FretMini } from './FretMini';
 
@@ -58,6 +58,46 @@ type Props = {
  * カードの入れ替えはコードが変わるときだけなので React に任せ、
  * 位置は transform を1回書き換えるだけにしている。
  */
+/** 凡例に出す順と、記号の例・やること */
+const LEGEND: { tech: Tech; pick: Pick; text: string }[] = [
+  { tech: 'hammer', pick: { str: 3, fret: 5, tech: 'hammer' }, text: 'ハンマリング。弾かずに、指を叩きつけて5フレットを鳴らす' },
+  { tech: 'pull', pick: { str: 3, fret: 0, tech: 'pull' }, text: 'プリング。押さえた指を引っかけるように離して、0フレット (開放) を鳴らす' },
+  { tech: 'slide', pick: { str: 3, fret: 7, tech: 'slide', from: 5 }, text: 'スライド。押さえたまま指を滑らせて7フレットへ移る' },
+  { tech: 'bend', pick: { str: 3, fret: 5, tech: 'bend', bendTo: 7 }, text: 'ベンド。5フレットを弾いてから弦を押し上げ、7フレットの高さまで上げる' },
+  { tech: 'vibrato', pick: { str: 3, fret: 3, tech: 'vibrato' }, text: 'ビブラート。弾いたあと、押さえた指を揺らして音を揺らす' },
+  { tech: 'harmonic', pick: { str: 3, fret: 12, tech: 'harmonic' }, text: 'ハーモニクス。12フレットの真上に軽く触れるだけで弾く' },
+  { tech: 'dead', pick: { str: 3, fret: 0, tech: 'dead' }, text: 'ブラッシング。左手で弦に軽く触れたまま弾き、音程のない音を出す' },
+];
+
+const isSlur = (t: Tech | undefined): boolean => t === 'hammer' || t === 'pull' || t === 'slide';
+
+/** その曲で使っている TAB 譜の記号だけを並べる。破線の枠は右手で弾かない音 */
+export function TabLegend({ tl }: { tl: Timeline }) {
+  const used = useMemo(() => {
+    const s = new Set<Tech>();
+    for (const h of [...tl.hits, ...tl.legato]) for (const p of h.picks ?? []) if (p.tech) s.add(p.tech);
+    return s;
+  }, [tl]);
+  const items = LEGEND.filter((l) => used.has(l.tech));
+  if (!items.length) return null;
+  return (
+    <dl className="tablegend" aria-label="TAB 譜の記号">
+      {items.map((l) => (
+        <div key={l.tech}>
+          <dt className={isSlur(l.tech) ? 'tabn slur' : 'tabn'}>{tabText(l.pick)}</dt>
+          <dd>{l.text}</dd>
+        </div>
+      ))}
+      {items.some((l) => isSlur(l.tech)) && (
+        <div>
+          <dt className="tabn slur">&nbsp;</dt>
+          <dd>破線の枠は、右手で弾かずに左手だけで鳴らす音。直前に弾いた音が鳴っているうちに、左の指で次の音に変える</dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
 export function ChordLane({ engine, tl, anchor, verdicts }: Props) {
   const laneRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
@@ -163,7 +203,7 @@ export function ChordLane({ engine, tl, anchor, verdicts }: Props) {
                   if (el) tabEls.current.set(el, h.beat);
                   else for (const k of tabEls.current.keys()) if (!k.isConnected) tabEls.current.delete(k);
                 }}
-                className={p.tech === 'hammer' || p.tech === 'pull' || p.tech === 'slide' ? 'tabn slur' : 'tabn'}
+                className={isSlur(p.tech) ? 'tabn slur' : 'tabn'}
                 style={{ left: h.beat * pxPerBeat, bottom: tabY(p.str) }}
               >
                 {tabText(p)}

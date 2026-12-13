@@ -87,7 +87,6 @@ export function Controls({ settings, patch, running, mode, scoreReady, hasMelody
         <Volume id="melody-vol" label="主旋律" value={settings.melodyVol} onChange={(v) => patch({ melodyVol: v })} />
       )}
 
-      {score && <p className="note">コードの長さと練習の長さは、楽譜が決めます。テンポだけ変えられます。</p>}
       {(settings.demoVol > 0 || (score && hasMelody && settings.melodyVol > 0)) && (
         <p className="note warn">お手本と主旋律はイヤホンで聞いてください。スピーカーだとマイクが拾います。</p>
       )}
