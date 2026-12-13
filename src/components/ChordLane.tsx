@@ -91,7 +91,7 @@ export function TabLegend({ tl }: { tl: Timeline }) {
       {items.some((l) => isSlur(l.tech)) && (
         <div>
           <dt className="tabn slur">&nbsp;</dt>
-          <dd>破線の枠は右手で弾かない音。採点では数えない</dd>
+          <dd>破線の枠は、右手で弾かずに左手だけで鳴らす音。直前に弾いた音が鳴っているうちに、左の指で次の音に変える</dd>
         </div>
       )}
     </dl>
