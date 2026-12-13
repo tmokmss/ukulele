@@ -18,7 +18,7 @@ const TAB_BOTTOM = 11;
 const TAB_ROW = 16;
 const tabY = (str: number): number => TAB_BOTTOM + str * TAB_ROW;
 /** 線の左端に出す弦の名前。OPEN と同じ並び */
-const TAB_LABEL = ['4 G', '3 C', '2 E', '1 A'];
+const TAB_LABEL = ['4弦', '3弦', '2弦', '1弦'];
 
 /** TAB 譜の1音の書き方。技法は TAB 譜でよく見る記号にする */
 function tabText(p: Pick): string {
