@@ -7,6 +7,9 @@ export const OPEN = [67, 60, 64, 69] as const;
 
 export const STRING_NAME = ['4弦', '3弦', '2弦', '1弦'] as const;
 
+/** ハーモニクスを鳴らせるフレットと、開放弦から何半音上が鳴るか */
+export const HARMONIC: Record<number, number> = { 5: 24, 7: 19, 12: 12, 19: 19, 24: 24 };
+
 /** フレット番号は 4弦→1弦 (G C E A) の順 */
 export const CHORDS: Record<string, [number, number, number, number]> = {
   C: [0, 0, 0, 3],

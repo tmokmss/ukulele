@@ -11,8 +11,17 @@ export type Slot = { chord: string; beats: number };
 /** 鳴らし方。D/U はストロークの向き、x はミュート (チャッ)、P は TAB 譜で弦とフレットを決めて弾く */
 export type Stroke = 'D' | 'U' | 'x' | 'P';
 
-/** TAB 譜の1音。str は OPEN と同じ並び (0 が4弦、3 が1弦) */
-export type Pick = { str: number; fret: number };
+/**
+ * TAB 譜の弾き方。hammer / pull / slide は右手で弾かず、左手だけで前の音から移る。
+ * harmonic は fret の位置で鳴らすハーモニクス、dead は音程の出ないブラッシング
+ */
+export type Tech = 'hammer' | 'pull' | 'slide' | 'bend' | 'vibrato' | 'harmonic' | 'dead';
+
+/**
+ * TAB 譜の1音。str は OPEN と同じ並び (0 が4弦、3 が1弦)。
+ * from は hammer / pull / slide の移る前のフレット、bendTo はベンドで上げた先のフレット
+ */
+export type Pick = { str: number; fret: number; tech?: Tech; from?: number; bendTo?: number };
 
 /** 楽譜が「ここで鳴らす」と決めている位置。1周ぶんの拍で持つ。P のときだけ picks に弾く音が入る */
 export type Hit = { beat: number; dir: Stroke; picks?: Pick[] };
@@ -37,6 +46,11 @@ export type Timeline = {
   hits: Hit[];
   /** 主旋律。楽譜に書いてなければ空 */
   notes: Note[];
+  /**
+   * 右手で弾かない TAB 譜の音 (ハンマリング・プリング・スライド) と、鳴っている音を止める休み (picks が空)。
+   * お手本と表示にだけ使い、採点の打点には入れない
+   */
+  legato: Hit[];
 };
 
 /** タイムライン上の1コード。index は周回をまたいで増え続ける絶対番号 */
@@ -50,7 +64,7 @@ export type PlanEnd = {
   beat: number;
 };
 
-type Options = { barBeats?: number; cycles?: number | null; hits?: Hit[]; notes?: Note[] };
+type Options = { barBeats?: number; cycles?: number | null; hits?: Hit[]; notes?: Note[]; legato?: Hit[] };
 
 export function makeTimeline(slots: Slot[], opts: Options = {}): Timeline {
   const starts: number[] = [];
@@ -67,6 +81,7 @@ export function makeTimeline(slots: Slot[], opts: Options = {}): Timeline {
     cycles: opts.cycles ?? null,
     hits: opts.hits ?? [],
     notes: opts.notes ?? [],
+    legato: opts.legato ?? [],
   };
 }
 
@@ -226,6 +241,11 @@ export function hitsBefore(tl: Timeline, beat: number): number {
 /** from..to 拍のあいだの打点を、周回をまたいで並べる。レーンに描くために使う */
 export function hitsInRange(tl: Timeline, from: number, to: number): Hit[] {
   return inRange(tl, tl.hits, from, to);
+}
+
+/** from..to 拍のあいだの、右手で弾かない TAB 譜の音と休み */
+export function legatoInRange(tl: Timeline, from: number, to: number): Hit[] {
+  return inRange(tl, tl.legato, from, to);
 }
 
 /** from..to 拍のあいだに鳴り始める主旋律の音 */

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { COUNT_IN, type TrainerEngine } from '../audio/engine';
 import type { CardVerdict } from '../core/report';
-import { hitsInRange, placeRange, type Timeline } from '../core/timeline';
+import { hitsInRange, legatoInRange, placeRange, type Pick, type Timeline } from '../core/timeline';
 import { useFrame } from '../hooks/useEngine';
 import { FretMini } from './FretMini';
 
@@ -19,6 +19,28 @@ const TAB_ROW = 16;
 const tabY = (str: number): number => TAB_BOTTOM + str * TAB_ROW;
 /** 線の左端に出す弦の名前。OPEN と同じ並び */
 const TAB_LABEL = ['4 G', '3 C', '2 E', '1 A'];
+
+/** TAB 譜の1音の書き方。技法は TAB 譜でよく見る記号にする */
+function tabText(p: Pick): string {
+  switch (p.tech) {
+    case 'dead':
+      return '×';
+    case 'harmonic':
+      return `<${p.fret}>`;
+    case 'hammer':
+      return `h${p.fret}`;
+    case 'pull':
+      return `p${p.fret}`;
+    case 'slide':
+      return `${p.fret > (p.from ?? 0) ? '/' : '\\'}${p.fret}`;
+    case 'bend':
+      return `${p.fret}b${p.bendTo}`;
+    case 'vibrato':
+      return `${p.fret}~`;
+    default:
+      return String(p.fret);
+  }
+}
 
 type Props = {
   engine: TrainerEngine;
@@ -69,7 +91,9 @@ export function ChordLane({ engine, tl, anchor, verdicts }: Props) {
   const to = cards.length ? last.startBeat + last.beats : 0;
   // 楽譜がストロークを決めていれば、鳴らす位置を矢印で出す。TAB 譜はレーンの下に弦とフレットで出す
   const hits = useMemo(() => hitsInRange(tl, from, to), [tl, from, to]);
-  const hasTab = useMemo(() => tl.hits.some((h) => h.picks), [tl]);
+  // 右手で弾かない音 (ハンマリングなど)。休みは picks が空なので描かない
+  const legato = useMemo(() => legatoInRange(tl, from, to).filter((h) => h.picks?.length), [tl, from, to]);
+  const hasTab = useMemo(() => tl.hits.some((h) => h.picks) || tl.legato.length > 0, [tl]);
 
   useFrame(engine, ({ pos, lead }) => {
     const strip = stripRef.current;
@@ -130,7 +154,7 @@ export function ChordLane({ engine, tl, anchor, verdicts }: Props) {
           );
         })}
 
-        {hits.map((h) =>
+        {[...hits, ...legato].map((h) =>
           h.picks ? (
             h.picks.map((p) => (
               <i
@@ -139,10 +163,10 @@ export function ChordLane({ engine, tl, anchor, verdicts }: Props) {
                   if (el) tabEls.current.set(el, h.beat);
                   else for (const k of tabEls.current.keys()) if (!k.isConnected) tabEls.current.delete(k);
                 }}
-                className="tabn"
+                className={p.tech === 'hammer' || p.tech === 'pull' || p.tech === 'slide' ? 'tabn slur' : 'tabn'}
                 style={{ left: h.beat * pxPerBeat, bottom: tabY(p.str) }}
               >
-                {p.fret}
+                {tabText(p)}
               </i>
             ))
           ) : (

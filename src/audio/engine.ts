@@ -7,7 +7,7 @@
  * UI へは「拍やコードが変わった」「1コードぶんの採点が出た」といった粒度のイベントで伝え、
  * 毎フレームの値 (練習の位置、チューナーの音程) だけ onFrame で直接渡す。
  */
-import { chordMidi, OPEN } from '../core/chords';
+import { chordMidi } from '../core/chords';
 import { detectPitch, type Pitch } from '../core/pitch';
 import { addSpan, cutSpans, inSpans, type Span } from '../core/ranges';
 import {
@@ -15,6 +15,7 @@ import {
   hitsBefore,
   hitsInRange,
   isSlotStart,
+  legatoInRange,
   matchStroke,
   notesInRange,
   placeSlot,
@@ -361,6 +362,7 @@ export class TrainerEngine {
    *
    * ストロークが決まっている楽譜はその位置と向きで弾き、TAB 譜は書いてある弦とフレットを弾く。
    * どちらも無ければ (進行の繰り返しや、strum のない楽譜) コードの切れ目でダウンを1回だけ弾く。
+   * TAB 譜のハンマリングなどは前の音を引き継ぐので、採点しない音も含めて時刻の順に鳴らす。
    */
   private demo(k: number): void {
     const run = this.run;
@@ -372,7 +374,7 @@ export class TrainerEngine {
     const at = (beat: number, dir: Stroke, picks?: Pick[]): void => {
       const t = run.t0 + beat * run.beatDur;
       if (picks) {
-        pluck.pick(t, picks.map((p) => OPEN[p.str] + p.fret), this.settings.demoVol);
+        pluck.tab(t, picks, this.settings.demoVol);
         return;
       }
       const p = placeSlot(tl, slotIndexAt(tl, beat));
@@ -384,7 +386,8 @@ export class TrainerEngine {
       if (isSlotStart(tl, k)) at(k, 'D');
       return;
     }
-    for (const h of hitsInRange(tl, k, k + 1)) {
+    const events = [...hitsInRange(tl, k, k + 1), ...legatoInRange(tl, k, k + 1)].sort((a, b) => a.beat - b.beat);
+    for (const h of events) {
       // hitsInRange は両端を含むので、次の拍の頭をここで二度鳴らさないように落とす
       if (h.beat >= k + 1 - 1e-9) continue;
       if (h.beat < run.liveBeat) continue;

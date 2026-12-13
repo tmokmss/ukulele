@@ -46,12 +46,12 @@ for (const path of paths) {
   if (score.sections.length > 1) {
     console.log(`   セクション ${score.sections.map((s) => `${s.name || '無名'}(${s.bars}小節×${s.repeat})`).join(' ')}`);
   }
-  const picks = score.hits.filter((h) => h.picks).length;
+  const picks = score.hits.filter((h) => h.picks).length + score.legato.filter((h) => h.picks?.length).length;
   console.log(
     !score.hits.length
       ? '   ストローク指定なし (コードの切れ目だけ採点)'
       : picks
-        ? `   TAB ${picks} 打${picks < score.hits.length ? ` + ストローク ${score.hits.length - picks} 打` : ''} (1周)`
+        ? `   TAB ${picks} 音 (うち右手で弾かない音 ${score.legato.filter((h) => h.picks?.length).length})${score.hits.some((h) => !h.picks) ? ` + ストローク ${score.hits.filter((h) => !h.picks).length} 打` : ''} (1周)`
         : `   ストローク ${score.strum ?? 'セクションごと'} → 1周 ${score.hits.length} 打`,
   );
   if (score.notes.length) console.log(`   主旋律 1周 ${score.notes.length} 音`);
