@@ -147,6 +147,11 @@ export class Pluck {
     });
   }
 
+  /** TAB 譜の音を弾く。弦をはじいた音なので、長さは決めずに自然に減衰させる */
+  pick(t: number, midi: number[], vol: number): void {
+    for (const m of midi) this.fire(t, this.buf(m), 0.9 * vol);
+  }
+
   /**
    * 主旋律を1音鳴らす。ウクレレと聞き分けられるよう、弦ではなく三角波で、
    * 音符の長さだけ伸ばす。続く音とつながって聞こえないよう、終わりを少し切る

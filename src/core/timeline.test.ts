@@ -5,7 +5,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildTimeline,
-  canJudgeChords,
   firstHitBeat,
   hitsBefore,
   hitsInRange,
@@ -230,20 +229,6 @@ describe('打点 (ストローク指定のある楽譜)', () => {
   it('ストローク指定がなければ、コードの頭そのもの', () => {
     const plain = buildTimeline(['C', 'F'], 4);
     expect(firstHitBeat(plain, placeSlot(plain, 1)!)).toBe(4);
-  });
-});
-
-describe('canJudgeChords', () => {
-  it('コードが0.5秒を切るとコード判定をあきらめる', () => {
-    const fast = makeTimeline([{ chord: 'C', beats: 0.5 }], { cycles: 1 });
-    // 0.5拍 = 120BPM で 0.25秒
-    expect(canJudgeChords(fast, 120)).toBe(false);
-    // 60BPM なら 0.5秒
-    expect(canJudgeChords(fast, 60)).toBe(true);
-  });
-
-  it('ふつうの進行の練習はいつでも判定できる', () => {
-    expect(canJudgeChords(buildTimeline(['C', 'F'], 2), 180)).toBe(true);
   });
 });
 

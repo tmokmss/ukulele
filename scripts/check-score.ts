@@ -11,7 +11,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { parseScore } from '../src/core/score';
 import { scoreTimeline } from '../src/core/score';
-import { canJudgeChords, MIN_CHORD_SEC, shortestSlotSec, totalBeats } from '../src/core/timeline';
+import { totalBeats } from '../src/core/timeline';
 
 const SONG_DIR = 'songs';
 
@@ -46,17 +46,15 @@ for (const path of paths) {
   if (score.sections.length > 1) {
     console.log(`   セクション ${score.sections.map((s) => `${s.name || '無名'}(${s.bars}小節×${s.repeat})`).join(' ')}`);
   }
+  const picks = score.hits.filter((h) => h.picks).length;
   console.log(
-    score.hits.length
-      ? `   ストローク ${score.strum ?? 'セクションごと'} → 1周 ${score.hits.length} 打`
-      : '   ストローク指定なし (コードの切れ目だけ採点)',
+    !score.hits.length
+      ? '   ストローク指定なし (コードの切れ目だけ採点)'
+      : picks
+        ? `   TAB ${picks} 打${picks < score.hits.length ? ` + ストローク ${score.hits.length - picks} 打` : ''} (1周)`
+        : `   ストローク ${score.strum ?? 'セクションごと'} → 1周 ${score.hits.length} 打`,
   );
   if (score.notes.length) console.log(`   主旋律 1周 ${score.notes.length} 音`);
-  console.log(
-    canJudgeChords(tl, bpm)
-      ? '   コードも採点できる'
-      : `   リズムだけ採点 (いちばん短いコードが ${shortestSlotSec(tl, bpm).toFixed(2)}秒 < ${MIN_CHORD_SEC}秒)`,
-  );
 }
 
 if (bad) {

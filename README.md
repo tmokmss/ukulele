@@ -11,7 +11,7 @@ npm run dev      # http://localhost:5173/
 |---|---|
 | `npm run dev` | 開発サーバー |
 | `npm run build` | 型チェック + ビルド |
-| `npm test` | コード判定・楽譜・タイムラインのテスト |
+| `npm test` | 楽譜・タイムライン・採点・チューナーのテスト |
 | `npm run score` | `songs/` の楽譜が全部読めるか確かめる |
 
 開くとすぐマイクにつなぐ。マイクは HTTPS か localhost でしか使えない。

@@ -1,7 +1,4 @@
-/**
- * コードの定義と、そこから導く解析用テンプレート。
- * PoC (docs/legacy-poc.html) の CHORDS / TEMPL をそのまま移したもの。
- */
+/** コードの押さえ方。PoC (docs/legacy-poc.html) の CHORDS をそのまま移したもの */
 
 export const NOTE = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
 
@@ -42,22 +39,6 @@ export function chordMidi(chord: string): number[] {
   return frets ? frets.map((f, i) => OPEN[i] + f) : [];
 }
 
-export type ChordTemplate = {
-  /** 各弦が鳴らすピッチクラス (4弦 → 1弦) */
-  stringPcs: number[];
-  /** 重複を除いた構成音のピッチクラス */
-  pcs: number[];
-  /** コサイン類似度の分母に使うテンプレート側のノルム */
-  norm: number;
-};
-
-export const TEMPL: Record<string, ChordTemplate> = {};
-for (const name of LIB) {
-  const stringPcs = CHORDS[name].map((f, i) => (OPEN[i] + f) % 12);
-  const pcs = [...new Set(stringPcs)];
-  TEMPL[name] = { stringPcs, pcs, norm: Math.sqrt(pcs.length) };
-}
-
 export const PRESETS: string[][] = [
   ['C', 'Am', 'F', 'G7'],
   ['C', 'F'],
@@ -68,11 +49,3 @@ export const PRESETS: string[][] = [
   ['A7', 'D', 'G'],
   ['Am', 'Dm', 'E7'],
 ];
-
-/** 「○弦 (音名)」の表示。同じ音名が2弦にあるときは「4弦か1弦」になる */
-export function weakLabel(chord: string, pc: number): string {
-  const strs = TEMPL[chord].stringPcs
-    .map((p, i) => (p === pc ? (STRING_NAME[i] as string) : null))
-    .filter((x): x is string => x !== null);
-  return `${strs.join('か')} (${NOTE[pc]})`;
-}

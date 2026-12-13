@@ -12,11 +12,14 @@
  * 主旋律は melody に、bars と同じ数の小節を並べる。"E5:4 G5:2 -:2 ~:8" のように
  * 「音名:16分音符の数」で書き、"-" は休み、"~" は前の音を伸ばす。
  *
+ * 1弦ずつ弾くところは tab に、bars と同じ数の小節を並べる。"1/3:4 4/0+3/0:4 -:8" のように
+ * 「弦/フレット:16分音符の数」で書き、"+" でつなぐと同時に鳴らす。tab のあるセクションは strum を使わない。
+ *
  * 書くのは Claude で、読めなかったときはこのエラー文をそのまま投げ返して直す。
  * だから「何小節目の何が悪いか」を、途中で止めずに全部返す。
  */
 import { CHORDS, LIB } from './chords';
-import { makeTimeline, type Hit, type Note, type Slot, type Stroke, type Timeline } from './timeline';
+import { makeTimeline, type Hit, type Note, type Pick, type Slot, type Stroke, type Timeline } from './timeline';
 
 export type Score = {
   title: string;
@@ -61,10 +64,20 @@ const MELODY_REST = '-';
 const MELODY_TIE = '~';
 const NOTE_NAME = /^([A-G])([#b]?)(-?\d)$/;
 const PITCH_CLASS: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+/** TAB 譜の1音。弦は 1 (A) 〜 4 (G) */
+const TAB_PICK = /^([1-4])\/(\d{1,2})$/;
+const MAX_FRET = 15;
 
 const err = (error: string): ParseResult => ({ ok: false, error });
 
-type RawSection = { name: string; bars: string[]; repeat: number; strum: string[] | null; melody: string[] | null };
+type RawSection = {
+  name: string;
+  bars: string[];
+  repeat: number;
+  strum: string[] | null;
+  melody: string[] | null;
+  tab: string[] | null;
+};
 
 export function parseScore(text: string): ParseResult {
   let raw: unknown;
@@ -138,7 +151,18 @@ export function parseScore(text: string): ParseResult {
             }
           }
         }
-        if (sec.strum) {
+        if (sec.tab) {
+          const bar = sec.tab[bi];
+          const tokens = readTabBar(bar, beatsPerBar);
+          if (typeof tokens === 'string') push(errors, `${where} の tab「${bar}」: ${tokens}`);
+          else {
+            let at = beat;
+            for (const t of tokens) {
+              if (t.picks.length) hits.push({ beat: at, dir: 'P', picks: t.picks });
+              at += t.beats;
+            }
+          }
+        } else if (sec.strum) {
           // パターンが複数あれば、小節の並びの先頭から順に当てる。
           // 繰り返しのたびに先頭へ戻るので、2小節パターンが途中でずれない
           const pat = sec.strum[bi % sec.strum.length];
@@ -227,7 +251,10 @@ function readSections(
     if (typeof bars === 'string') return bars;
     const melody = readMelody(obj, bars.length);
     if (typeof melody === 'string') return melody;
-    return [{ name: '', bars, repeat: 1, strum: topStrum, melody }];
+    const tab = readTab(obj, bars.length);
+    if (typeof tab === 'string') return tab;
+    if (tab && topStrum) return BOTH_STRUM_TAB;
+    return [{ name: '', bars, repeat: 1, strum: topStrum, melody, tab }];
   }
   if (!Array.isArray(obj.sections)) return 'sections は配列にしてください。';
   const out: RawSection[] = [];
@@ -251,7 +278,11 @@ function readSections(
     }
     const melody = readMelody(sec, bars.length);
     if (typeof melody === 'string') return `${where}: ${melody}`;
-    out.push({ name, bars, repeat, strum, melody });
+    const tab = readTab(sec, bars.length);
+    if (typeof tab === 'string') return `${where}: ${tab}`;
+    if (tab && sec.strum != null) return `${where}: ${BOTH_STRUM_TAB}`;
+    // 全体の strum は、tab のあるセクションには当てない
+    out.push({ name, bars, repeat, strum: tab ? null : strum, melody, tab });
   }
   return out;
 }
@@ -316,6 +347,51 @@ function readMelody(obj: Record<string, unknown>, bars: number): string[] | null
   if (melody.length !== bars)
     return `melody は bars と同じ ${bars} 小節ぶん書いてください (いま ${melody.length} 小節)。休みの小節は "-:16" のように書きます。`;
   return melody;
+}
+
+const BOTH_STRUM_TAB = 'strum と tab は同じセクションに書けません。1弦ずつ弾くところは tab だけにしてください。';
+
+/** TAB 譜の小節。書いてあれば bars と同じ数だけ要る */
+function readTab(obj: Record<string, unknown>, bars: number): string[] | null | string {
+  if (obj.tab == null) return null;
+  const tab = flattenBars(obj.tab, 'tab');
+  if (typeof tab === 'string') return tab;
+  if (tab.length !== bars)
+    return `tab は bars と同じ ${bars} 小節ぶん書いてください (いま ${tab.length} 小節)。休みの小節は "-:16" のように書きます。`;
+  return tab;
+}
+
+type TabToken = { picks: Pick[]; beats: number };
+
+/** TAB 譜の1小節を読む。長さの合計が、ちょうど1小節にならないと断る */
+function readTabBar(bar: string, beatsPerBar: number): TabToken[] | string {
+  const out: TabToken[] = [];
+  let sixteenths = 0;
+  for (const token of bar.split(/\s+/).filter(Boolean)) {
+    const [body, len = '1'] = token.split(':');
+    const n = Number(len);
+    if (!Number.isInteger(n) || n < 1) return `「${token}」の長さは 1 以上の整数 (16分音符の数) にしてください。`;
+    sixteenths += n;
+    const beats = n / GRID_DIV;
+    if (body === MELODY_REST) {
+      out.push({ picks: [], beats });
+      continue;
+    }
+    const picks: Pick[] = [];
+    for (const part of body.split('+')) {
+      const m = TAB_PICK.exec(part);
+      if (!m) return `「${token}」が読めません。1弦の3フレットは "1/3"、同時に鳴らすのは "4/0+3/0"、休みは "-" です。`;
+      const fret = Number(m[2]);
+      if (fret > MAX_FRET) return `「${token}」: フレットは 0〜${MAX_FRET} にしてください。`;
+      const str = 4 - Number(m[1]);
+      if (picks.some((p) => p.str === str)) return `「${token}」: 同じ弦を2回書いています。`;
+      picks.push({ str, fret });
+    }
+    out.push({ picks, beats });
+  }
+  const want = beatsPerBar * GRID_DIV;
+  if (sixteenths !== want) return `長さの合計が16分音符 ${sixteenths} 個です。1小節は ${want} 個です。`;
+  return out;
 }
 
 type MelodyToken = { midi: number | typeof MELODY_REST | typeof MELODY_TIE; beats: number };

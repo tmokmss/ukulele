@@ -1,17 +1,16 @@
 import type { TrainerEngine } from '../audio/engine';
-import { timingClass } from '../core/chroma';
 import type { CardVerdict, ResultText } from '../core/report';
 import type { Timeline } from '../core/timeline';
+import { timingClass } from '../core/timing';
 import { ChordLane } from './ChordLane';
 import { FretMini } from './FretMini';
-import { StringMeter } from './StringMeter';
 
 /** タイミングのレーンに出す点。新しいものほど濃く、12個で消える */
 export type LaneDot = { id: number; ms: number; big: boolean; extra?: boolean };
 export const LANE_DOT_MAX = 12;
 
 /** 採点結果のほか、練習開始直後の案内も同じ場所に出す (tone なし) */
-export type StageFeedback = { timing: string; tone: ResultText['tone'] | null; chord: string };
+export type StageFeedback = { timing: string; tone: ResultText['tone'] | null };
 
 type Props = {
   engine: TrainerEngine;
@@ -27,11 +26,9 @@ type Props = {
   phase: string;
   dots: LaneDot[];
   feedback: StageFeedback | null;
-  /** コードまで採点しているか。しないときは音名まわりを伏せる */
-  chordJudge: boolean;
 };
 
-export function Stage({ engine, tl, anchor, verdicts, chord, next, phase, dots, feedback, chordJudge }: Props) {
+export function Stage({ engine, tl, anchor, verdicts, chord, next, phase, dots, feedback }: Props) {
   return (
     <section className="stage" aria-label="いまのコード">
       <p className="phase">{phase}</p>
@@ -39,18 +36,9 @@ export function Stage({ engine, tl, anchor, verdicts, chord, next, phase, dots, 
       <ChordLane engine={engine} tl={tl} anchor={anchor} verdicts={verdicts} />
 
       <div className="under">
-        <div>
-          <p className="nowline">
-            いま鳴っている<b>{chord ?? '—'}</b>
-          </p>
-          {chordJudge ? (
-            <StringMeter engine={engine} chord={chord} />
-          ) : (
-            <p className="note" style={{ marginTop: 6 }}>
-              コードが短いので、この曲はリズムだけ採点します。
-            </p>
-          )}
-        </div>
+        <p className="nowline">
+          いま鳴っている<b>{chord ?? '—'}</b>
+        </p>
         <div className="nextshape">
           <p className="lbl">{next ? 'つぎに押さえる形' : 'おしまい'}</p>
           {next && <FretMini chord={next} w={84} labels />}
@@ -81,10 +69,7 @@ export function Stage({ engine, tl, anchor, verdicts, chord, next, phase, dots, 
 
       <div className="feedback" aria-live="polite">
         {feedback ? (
-          <>
-            <p className={feedback.tone ? `t ${feedback.tone}-t` : 't'}>{feedback.timing}</p>
-            {feedback.chord && <p>{feedback.chord}</p>}
-          </>
+          <p className={feedback.tone ? `t ${feedback.tone}-t` : 't'}>{feedback.timing}</p>
         ) : (
           <p className="t">準備ができたら、練習を始めてください。</p>
         )}

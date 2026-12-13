@@ -1,10 +1,9 @@
 /**
  * 採点結果を日本語の文言にする。表示の都合だけを持ち、React には依存しない。
  */
-import { median, timingClass } from './chroma';
-import { weakLabel } from './chords';
 import { TUNE_OK_CENTS } from './pitch';
 import { totalBeats, type Timeline } from './timeline';
+import { median, timingClass } from './timing';
 import type { RhythmTally, SegmentResult, SessionResult, TickInfo } from './types';
 
 /**
@@ -41,11 +40,9 @@ export type ResultText = {
   /** 「C: ジャスト (+12ms)」 */
   timing: string;
   tone: 'good' | 'warn' | 'miss';
-  /** 「コードOK、全部の音が鳴っている」 */
-  chord: string;
 };
 
-export function describeResult(r: SegmentResult, chordJudged: boolean): ResultText {
+export function describeResult(r: SegmentResult): ResultText {
   let timing: string;
   let tone: ResultText['tone'];
   if (r.off == null) {
@@ -58,41 +55,25 @@ export function describeResult(r: SegmentResult, chordJudged: boolean): ResultTe
     timing = `${word} (${ms > 0 ? '+' : ''}${ms}ms)`;
   }
 
-  let chord: string;
-  if (!chordJudged) chord = '';
-  else if (!r.heard) chord = '音が小さくてコードを判定できなかった';
-  else if (!r.ok) chord = `${r.best} に聞こえた`;
-  else if (r.weak.length) chord = `コードOK、ただし ${r.weak.map((pc) => weakLabel(r.chord, pc)).join('、')} が弱い`;
-  else chord = 'コードOK、全部の音が鳴っている';
-
-  return { timing: `${r.chord}: ${timing}`, tone, chord };
+  return { timing: `${r.chord}: ${timing}`, tone };
 }
 
-/**
- * レーンのカードに直接のせる、ひと目ぶんの採点。
- * 詳しい内容 (何に聞こえたか、どの弦が弱いか) は describeResult の文章が持つ。
- */
+/** レーンのカードに直接のせる、ひと目ぶんの採点 */
 export type CardVerdict = {
   tone: ResultText['tone'];
-  /** コードが合っていたか。判定できなかったときは '?' */
-  mark: '✓' | '✗' | '?' | '';
   /** 「ジャスト」「早め」「遅め」、音が拾えなければ「聞こえず」 */
   label: string;
 };
 
-export function cardVerdict(r: SegmentResult, chordJudged: boolean): CardVerdict {
-  if (r.off == null) return { tone: 'miss', mark: '', label: '聞こえず' };
+export function cardVerdict(r: SegmentResult): CardVerdict {
+  if (r.off == null) return { tone: 'miss', label: '聞こえず' };
   const ms = Math.round(r.off * 1000);
   const tone = timingClass(ms);
-  return {
-    tone,
-    // リズムだけを見ている曲では印を出さない。「判定できなかった」のではなく、見ていない
-    mark: !chordJudged ? '' : !r.heard ? '?' : r.ok ? '✓' : '✗',
-    label: tone === 'good' ? 'ジャスト' : ms > 0 ? '遅め' : '早め',
-  };
+  return { tone, label: tone === 'good' ? 'ジャスト' : ms > 0 ? '遅め' : '早め' };
 }
 
-export type ChordBreakdown = { chord: string; notes: string; ok: number; n: number };
+/** コードごとの入りの結果。heard は入りの音を拾えた回数 */
+export type ChordBreakdown = { chord: string; notes: string; heard: number; n: number };
 
 /** ストロークの採点。粒の揃いは、拾えた音の強さのばらつきで見る */
 export type RhythmSummary = {
@@ -109,10 +90,8 @@ export type RhythmSummary = {
 
 export type SessionSummary = {
   total: number;
-  okN: number;
-  okRate: number;
-  /** コードまで採点したか。false ならリズムだけの結果 */
-  chordJudged: boolean;
+  /** 鳴らせた率 (%)。打点が決まっていれば1打ごと、そうでなければコードの入りで数える */
+  playRate: number;
   rhythm: RhythmSummary | null;
   /** 拍とのズレ (ms) の一覧。自動補正に使う */
   offsets: number[];
@@ -123,45 +102,31 @@ export type SessionSummary = {
   perChord: ChordBreakdown[];
 };
 
-export function summarize({ results, rhythm, chordJudged }: SessionResult): SessionSummary | null {
+export function summarize({ results, rhythm }: SessionResult): SessionSummary | null {
   if (!results.length) return null;
   const offsets = results.filter((r) => r.off != null).map((r) => r.off! * 1000);
-  const okN = results.filter((r) => r.heard && r.ok).length;
   const meanAbs = offsets.length ? offsets.reduce((s, v) => s + Math.abs(v), 0) / offsets.length : null;
   const med = offsets.length ? median(offsets) : null;
 
-  type Acc = { n: number; ok: number; silent: number; weak: Record<number, number>; as: Record<string, number> };
-  const per = new Map<string, Acc>();
+  const per = new Map<string, { n: number; heard: number }>();
   for (const r of results) {
     let p = per.get(r.chord);
-    if (!p) per.set(r.chord, (p = { n: 0, ok: 0, silent: 0, weak: {}, as: {} }));
+    if (!p) per.set(r.chord, (p = { n: 0, heard: 0 }));
     p.n++;
-    if (r.heard && r.ok) p.ok++;
-    if (r.off == null) p.silent++;
-    for (const pc of r.weak) p.weak[pc] = (p.weak[pc] ?? 0) + 1;
-    if (r.heard && !r.ok && r.best) p.as[r.best] = (p.as[r.best] ?? 0) + 1;
+    if (r.off != null) p.heard++;
   }
+  const perChord: ChordBreakdown[] = [...per].map(([chord, p]) => ({
+    chord,
+    notes: p.heard < p.n ? `入りの音なし ${p.n - p.heard}回` : '問題なし',
+    heard: p.heard,
+    n: p.n,
+  }));
 
-  const perChord: ChordBreakdown[] = [];
-  for (const [chord, p] of per) {
-    const notes: string[] = [];
-    if (!chordJudged) {
-      if (p.silent) notes.push(`入りの音なし ${p.silent}回`);
-      perChord.push({ chord, notes: notes.length ? notes.join('、') : '問題なし', ok: p.ok, n: p.n });
-      continue;
-    }
-    for (const pc of Object.keys(p.weak)) notes.push(`${weakLabel(chord, +pc)} が弱い ${p.weak[+pc]}回`);
-    for (const o of Object.keys(p.as)) notes.push(`${o} に聞こえた ${p.as[o]}回`);
-    if (p.silent) notes.push(`入りの音なし ${p.silent}回`);
-    perChord.push({ chord, notes: notes.length ? notes.join('、') : '問題なし', ok: p.ok, n: p.n });
-  }
-
+  const rs = summarizeRhythm(rhythm);
   return {
     total: results.length,
-    okN,
-    okRate: Math.round((okN / results.length) * 100),
-    chordJudged,
-    rhythm: summarizeRhythm(rhythm),
+    playRate: rs ? rs.playRate : Math.round((offsets.length / results.length) * 100),
+    rhythm: rs,
     offsets,
     meanAbs,
     median: med,

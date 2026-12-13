@@ -8,11 +8,14 @@
 
 export type Slot = { chord: string; beats: number };
 
-/** 鳴らす向き。x はミュート (チャッ) */
-export type Stroke = 'D' | 'U' | 'x';
+/** 鳴らし方。D/U はストロークの向き、x はミュート (チャッ)、P は TAB 譜で弦とフレットを決めて弾く */
+export type Stroke = 'D' | 'U' | 'x' | 'P';
 
-/** 楽譜が「ここで鳴らす」と決めている位置。1周ぶんの拍で持つ */
-export type Hit = { beat: number; dir: Stroke };
+/** TAB 譜の1音。str は OPEN と同じ並び (0 が4弦、3 が1弦) */
+export type Pick = { str: number; fret: number };
+
+/** 楽譜が「ここで鳴らす」と決めている位置。1周ぶんの拍で持つ。P のときだけ picks に弾く音が入る */
+export type Hit = { beat: number; dir: Stroke; picks?: Pick[] };
 
 /** 主旋律の1音。1周ぶんの拍で持つ。ウクレレとは別のパートとして、聞くためだけに鳴らす */
 export type Note = { beat: number; beats: number; midi: number };
@@ -46,13 +49,6 @@ export type PlanEnd = {
   /** 終わりの拍 */
   beat: number;
 };
-
-/**
- * コード判定に必要な最短の長さ (秒)。
- * クロマ用の FFT は窓が約340msあるので、これより短いコードは前後が窓の中で混ざる。
- * 足りない曲ではコード判定を止めて、リズムだけを見る
- */
-export const MIN_CHORD_SEC = 0.5;
 
 type Options = { barBeats?: number; cycles?: number | null; hits?: Hit[]; notes?: Note[] };
 
@@ -96,19 +92,6 @@ export function totalBeats(tl: Timeline): number | null {
 export function hitCount(tl: Timeline): number | null {
   if (!tl.hits.length) return null;
   return tl.cycles == null ? null : tl.hits.length * tl.cycles;
-}
-
-/** そのテンポで、いちばん短いコードが何秒か */
-export function shortestSlotSec(tl: Timeline, bpm: number): number {
-  const beatDur = 60 / bpm;
-  let min = Infinity;
-  for (const s of tl.slots) min = Math.min(min, s.beats * beatDur);
-  return min;
-}
-
-/** そのテンポでコード判定まで手が回るか。短いコードが混ざる曲はリズムだけ見る */
-export function canJudgeChords(tl: Timeline, bpm: number): boolean {
-  return shortestSlotSec(tl, bpm) >= MIN_CHORD_SEC;
 }
 
 /** その拍を含むスロットの絶対番号。カウントイン中 (負の拍) は -1 */

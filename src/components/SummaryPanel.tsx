@@ -16,11 +16,11 @@ export function SummaryPanel({ summary, stopped }: Props) {
                 <b>
                   {summary.rhythm.played}/{summary.rhythm.expected}
                 </b>
-                <span>鳴らせたストローク{summary.rhythm.extra ? ` (余分 ${summary.rhythm.extra})` : ''}</span>
+                <span>鳴らせた回数{summary.rhythm.extra ? ` (余分 ${summary.rhythm.extra})` : ''}</span>
               </div>
               <div>
                 <b>{summary.rhythm.meanAbs == null ? '…' : `${Math.round(summary.rhythm.meanAbs)}ms`}</b>
-                <span>ストロークの平均ズレ</span>
+                <span>1打ごとの平均ズレ</span>
               </div>
               <div>
                 <b>{summary.rhythm.evenness}</b>
@@ -29,14 +29,6 @@ export function SummaryPanel({ summary, stopped }: Props) {
             </div>
           ) : null}
           <div className="stats" style={summary.rhythm ? { marginTop: 12 } : undefined}>
-            {summary.chordJudged && (
-              <div>
-                <b>
-                  {summary.okN}/{summary.total}
-                </b>
-                <span>コードが合った回数</span>
-              </div>
-            )}
             <div>
               <b>{summary.meanAbs == null ? '…' : `${Math.round(summary.meanAbs)}ms`}</b>
               <span>チェンジの平均ズレ</span>
@@ -56,7 +48,7 @@ export function SummaryPanel({ summary, stopped }: Props) {
                   <b>{p.chord}</b> {p.notes}
                 </span>
                 <span>
-                  {p.ok}/{p.n}
+                  {p.heard}/{p.n}
                 </span>
               </li>
             ))}

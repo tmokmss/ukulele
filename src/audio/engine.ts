@@ -5,10 +5,9 @@
  *  - 解析は requestAnimationFrame 1フレームごとに走るので、React の再レンダリングに乗せられない
  *  - 時刻はすべて AudioContext.currentTime 基準で、React のレンダリング周期とは無関係
  * UI へは「拍やコードが変わった」「1コードぶんの採点が出た」といった粒度のイベントで伝え、
- * 毎フレームの値 (レベルメーター、クロマ、押さえ方の光り方) だけ onFrame で直接渡す。
+ * 毎フレームの値 (練習の位置、チューナーの音程) だけ onFrame で直接渡す。
  */
-import { chordMidi, TEMPL } from '../core/chords';
-import { computeChroma, scoreChords } from '../core/chroma';
+import { chordMidi, OPEN } from '../core/chords';
 import { detectPitch, type Pitch } from '../core/pitch';
 import { addSpan, cutSpans, inSpans, type Span } from '../core/ranges';
 import {
@@ -20,6 +19,7 @@ import {
   notesInRange,
   placeSlot,
   slotIndexAt,
+  type Pick,
   type PlanEnd,
   type Stroke,
   type Timeline,
@@ -39,12 +39,10 @@ const ONSET_HI_HZ = 1300;
 const MIC_SUSPENDED = 'マイクにつながりました。画面を一度タップすると動き始めます。';
 
 /**
- * 1コードぶんの音を聞く長さ (秒)。
- * 区間の終わりまで足し込むと、採点が出るのが「次のコードを鳴らす瞬間」になって
- * いちばん邪魔なところに割り込む。鳴らした直後がいちばん音が大きいので、
- * ここで窓を閉じてコードの途中で返す。
+ * コードの入りを打ってから、そのコードの採点を出すまでの秒数。
+ * 入りの音を拾える幅 (最大250ms) を過ぎれば決まるので、次のコードを待たずに返す
  */
-const LISTEN_SEC = 1.0;
+const VERDICT_AFTER_SEC = 0.3;
 
 export type SourceState = { source: SourceKind; message: string | null; warn: boolean };
 
@@ -57,20 +55,9 @@ export type Plan = {
   bpm: number;
   /** 終わり。null は「止めるまで」 */
   end: PlanEnd | null;
-  /**
-   * コードまで採点するか。false だとクロマ用の大きい FFT を回さず、
-   * ストロークのタイミングだけを見る (速い曲では窓が足りないので、そもそも判定できない)
-   */
-  chordJudge: boolean;
 };
 
 export type FrameInfo = {
-  /** 平滑化したクロマ (長さ12)。毎フレーム上書きされるので保持しないこと */
-  live: Float32Array;
-  liveMax: number;
-  quiet: boolean;
-  /** いちばん近いコード。判定できないときは null */
-  heard: string | null;
   /** 鳴っている1音の高さ。チューナーを開いているあいだだけ入る */
   pitch: Pitch | null;
   /**
@@ -126,7 +113,6 @@ type Run = {
   levels: Map<number, number>;
   /** どの打点にも寄らなかったストロークの数 */
   extra: number;
-  acc: Map<number, { sum: Float32Array; n: number }>;
   finalized: number;
   results: SegmentResult[];
   timer: ReturnType<typeof setInterval>;
@@ -158,8 +144,6 @@ export class TrainerEngine {
   source: SourceKind = 'none';
   private run: Run | null = null;
 
-  private frameCh = new Float32Array(12);
-  private live = new Float32Array(12);
   private fluxAvg = 0;
   private lastOnset = -1;
   private lastTickKey = '';
@@ -227,7 +211,7 @@ export class TrainerEngine {
     // お手本はクリックより控えめに鳴らす。マイクへの回り込みを少しでも減らすため
     this.pluck = new Pluck(ctx, DEMO_VOLUME);
     this.inputBus = ctx.createGain();
-    // 大きい FFT はコード判定用。C4 (約262Hz) と隣の半音の差 15Hz を分けるために 16384 必要
+    // 大きい FFT はチューナー用。C4 (約262Hz) と隣の半音の差 15Hz を分けるために 16384 必要
     this.aBig = ctx.createAnalyser();
     this.aBig.fftSize = 16384;
     this.aBig.smoothingTimeConstant = 0;
@@ -375,8 +359,8 @@ export class TrainerEngine {
   /**
    * お手本を k 拍目のぶんだけ鳴らす。
    *
-   * ストロークが決まっている楽譜はその位置と向きで弾き、決まっていなければ
-   * (進行の繰り返しや、strum のない楽譜) コードの切れ目でダウンを1回だけ弾く。
+   * ストロークが決まっている楽譜はその位置と向きで弾き、TAB 譜は書いてある弦とフレットを弾く。
+   * どちらも無ければ (進行の繰り返しや、strum のない楽譜) コードの切れ目でダウンを1回だけ弾く。
    */
   private demo(k: number): void {
     const run = this.run;
@@ -385,10 +369,15 @@ export class TrainerEngine {
     const tl = run.plan.tl;
     const endBeat = run.plan.end?.beat ?? null;
 
-    const at = (beat: number, dir: Stroke): void => {
+    const at = (beat: number, dir: Stroke, picks?: Pick[]): void => {
+      const t = run.t0 + beat * run.beatDur;
+      if (picks) {
+        pluck.pick(t, picks.map((p) => OPEN[p.str] + p.fret), this.settings.demoVol);
+        return;
+      }
       const p = placeSlot(tl, slotIndexAt(tl, beat));
       if (!p) return;
-      pluck.strum(run.t0 + beat * run.beatDur, chordMidi(p.chord), dir, this.settings.demoVol);
+      pluck.strum(t, chordMidi(p.chord), dir, this.settings.demoVol);
     };
 
     if (!tl.hits.length) {
@@ -400,7 +389,7 @@ export class TrainerEngine {
       if (h.beat >= k + 1 - 1e-9) continue;
       if (h.beat < run.liveBeat) continue;
       if (endBeat != null && h.beat >= endBeat) continue;
-      at(h.beat, h.dir);
+      at(h.beat, h.dir, h.picks);
     }
   }
 
@@ -519,7 +508,6 @@ export class TrainerEngine {
       offs: new Map(),
       levels: new Map(),
       extra: 0,
-      acc: new Map(),
       finalized: 0,
       results: [],
       timer: setInterval(this.scheduler, 25),
@@ -579,7 +567,6 @@ export class TrainerEngine {
     // 通った記録も同じところまで戻す。弾き直す前のぶんを「鳴らせなかった」に数えないため
     run.played = cutSpans(run.played, from);
     run.results = run.results.filter((r) => r.s < s);
-    for (const k of run.acc.keys()) if (k >= s) run.acc.delete(k);
     for (const k of run.offs.keys()) {
       if (k < from) continue;
       run.offs.delete(k);
@@ -649,11 +636,7 @@ export class TrainerEngine {
     if (byUser && p && beatA - p.startBeat > 0.6 * p.beats) this.finalizeUpTo(s + 1);
     else this.finalizeUpTo(s);
     this.closeSpan(run, beatA);
-    const payload: SessionResult = {
-      results: run.results,
-      rhythm: this.tally(run),
-      chordJudged: run.plan.chordJudge,
-    };
+    const payload: SessionResult = { results: run.results, rhythm: this.tally(run) };
     const wasPaused = run.paused != null;
     this.run = null;
     if (wasPaused) this.emit('paused', false);
@@ -691,28 +674,12 @@ export class TrainerEngine {
     const run = this.run!;
     const slot = placeSlot(run.plan.tl, s);
     if (!slot) return;
-    const chord = slot.chord;
-    const t = TEMPL[chord];
     // ストロークが決まっている曲では、コードが変わる拍が休符のことがある。
     // そのときはコードの中で最初に鳴らす位置で、チェンジのタイミングを測る
     const at = firstHitBeat(run.plan.tl, slot);
     const off = at == null ? undefined : run.offs.get(at);
-    const a = run.acc.get(s);
-    const r: SegmentResult = { s, chord, off: off == null ? null : off, heard: false, ok: false, best: null, weak: [] };
-    if (run.plan.chordJudge && a && a.n >= 3) {
-      const sc = scoreChords(a.sum);
-      if (sc) {
-        r.heard = true;
-        r.best = sc.best;
-        // 僅差なら狙ったコードとして通す
-        r.ok = sc.best === chord || sc.scores[chord] >= sc.bestScore - 0.04;
-        let mx = 0;
-        for (const pc of t.pcs) mx = Math.max(mx, a.sum[pc]);
-        if (r.ok && mx > 0) r.weak = t.pcs.filter((pc) => a.sum[pc] / mx < 0.16);
-      }
-    }
+    const r: SegmentResult = { s, chord: slot.chord, off: off ?? null };
     run.results.push(r);
-    run.acc.delete(s);
     this.emit('result', r);
   }
 
@@ -724,26 +691,17 @@ export class TrainerEngine {
     const now = ctx.currentTime;
     this.detectOnset(now);
 
-    // コードを見ない曲では、重い FFT (窓340ms) ごと回さない。
-    // チューナーは同じスペクトルから音程を出すので、開いているあいだは回す
-    const run = this.run;
-    const judging = !run || run.plan.chordJudge;
-    const tuning = this.tunerRefs > 0;
-    let maxDb = -200;
+    // 重い FFT (窓340ms) は、チューナーを開いているあいだだけ回す
     let pitch: Pitch | null = null;
-    if (judging || tuning) {
+    if (this.tunerRefs > 0) {
       this.aBig.getFloatFrequencyData(this.bigDb);
-      const binHz = ctx.sampleRate / this.aBig.fftSize;
-      if (tuning) pitch = detectPitch(this.bigDb, binHz);
-      if (judging) {
-        maxDb = computeChroma(this.bigDb, binHz, this.frameCh);
-        for (let i = 0; i < 12; i++) this.live[i] += 0.35 * (this.frameCh[i] - this.live[i]);
-      }
+      pitch = detectPitch(this.bigDb, ctx.sampleRate / this.aBig.fftSize);
     }
     // 一時停止中は、止めた位置のまま画面だけ動かしておく
+    const run = this.run;
     const beat = run ? this.beatNow(run) : null;
     const lead = run && run.paused == null && beat! < run.liveBeat ? run.liveBeat - beat! : null;
-    this.emitFrame(judging, maxDb, beat, lead, pitch);
+    this.emitFrame({ pitch, pos: beat, lead });
     if (!run || run.paused != null) return;
     const { tl, end } = run.plan;
     const tA = now - this.calibSec();
@@ -754,28 +712,14 @@ export class TrainerEngine {
       lead: lead != null,
     });
 
-    // 解析は補正後の時刻で区切る。カウントイン中は、まだどのコードも聞かない
+    // 採点は補正後の時刻で区切る。カウントイン中は、まだどのコードも採点しない
     const beatA = (tA - run.t0) / run.beatDur;
     const sA = beatA < run.liveBeat ? -1 : slotIndexAt(tl, beatA);
     const slot = sA >= 0 && (end == null || sA < end.slots) ? placeSlot(tl, sA) : null;
     if (slot) {
-      const segDur = slot.beats * run.beatDur;
-      const local = (beatA - slot.startBeat) * run.beatDur;
-      // 前のコードの残響と FFT 窓 (約340ms) を避けてから集計を始める
-      const guard = segDur >= 1.0 ? 0.32 : 0.18;
-      // 短いコードでは 1秒も待つと区間の終わりに重なるので、区間の長さに合わせて縮める
-      const listenEnd = Math.min(segDur - 0.03, guard + Math.min(LISTEN_SEC, segDur * 0.55));
-      if (maxDb > -76 && local >= guard && local <= listenEnd) {
-        let a = run.acc.get(sA);
-        if (!a) {
-          a = { sum: new Float32Array(12), n: 0 };
-          run.acc.set(sA, a);
-        }
-        for (let i = 0; i < 12; i++) a.sum[i] += this.frameCh[i];
-        a.n++;
-      }
-      // 聞く窓が閉じたコードから順に確定させる。区間の終わりは待たない
-      if (local >= listenEnd) this.finalizeUpTo(sA + 1);
+      // 入りの音を拾える幅を過ぎたコードから順に確定させる。入りが休みのコードは区間の終わりで
+      const at = firstHitBeat(tl, slot);
+      if (at != null && (beatA - at) * run.beatDur >= VERDICT_AFTER_SEC) this.finalizeUpTo(sA + 1);
       else if (sA > run.finalized) this.finalizeUpTo(sA);
     }
     if (end != null && tA >= run.t0 + end.beat * run.beatDur + 0.05) this.stop(false);
@@ -789,18 +733,7 @@ export class TrainerEngine {
     this.emit('tick', t);
   }
 
-  private emitFrame(judging: boolean, maxDb: number, pos: number | null, lead: number | null, pitch: Pitch | null): void {
-    if (!this.frameListeners.size) return;
-    let mx = 1e-9;
-    for (let i = 0; i < 12; i++) if (this.live[i] > mx) mx = this.live[i];
-    // クロマを取っていないあいだは、音名まわりの表示は伏せる
-    const quiet = !judging || (maxDb < -76 && mx < 1e-4);
-    let heard: string | null = null;
-    if (judging && !quiet && maxDb > -72) {
-      const sc = scoreChords(this.live);
-      if (sc && sc.bestScore > 0.62) heard = sc.best;
-    }
-    const f: FrameInfo = { live: this.live, liveMax: mx, quiet, heard, pos, lead, pitch };
+  private emitFrame(f: FrameInfo): void {
     for (const fn of this.frameListeners) fn(f);
   }
 

@@ -320,6 +320,47 @@ describe('主旋律', () => {
   });
 });
 
+describe('TAB 譜', () => {
+  it('「弦/フレット:16分音符の数」を打点にする。4弦が str 0、1弦が str 3', () => {
+    expect(ok('{"bars":["C"],"tab":["1/3:4 2/0:4 -:4 4/0:4"]}').hits).toEqual([
+      { beat: 0, dir: 'P', picks: [{ str: 3, fret: 3 }] },
+      { beat: 1, dir: 'P', picks: [{ str: 2, fret: 0 }] },
+      { beat: 3, dir: 'P', picks: [{ str: 0, fret: 0 }] },
+    ]);
+  });
+
+  it('"+" でつなぐと同時に鳴らす', () => {
+    expect(ok('{"bars":["C"],"tab":["4/0+3/0:16"]}').hits[0].picks).toEqual([
+      { str: 0, fret: 0 },
+      { str: 1, fret: 0 },
+    ]);
+  });
+
+  it('tab のあるセクションには全体の strum を当てない', () => {
+    const s = ok('{"strum":"DDDD","sections":[{"bars":["C"],"tab":["1/0:16"]},{"bars":["F"]}]}');
+    expect(s.hits.map((h) => [h.beat, h.dir])).toEqual([
+      [0, 'P'],
+      [4, 'D'],
+      [5, 'D'],
+      [6, 'D'],
+      [7, 'D'],
+    ]);
+  });
+
+  it('同じセクションに strum と tab は書けない', () => {
+    expect(ng('{"sections":[{"bars":["C"],"strum":"DDDD","tab":["1/0:16"]}]}')).toContain('strum と tab');
+    expect(ng('{"bars":["C"],"strum":"DDDD","tab":["1/0:16"]}')).toContain('strum と tab');
+  });
+
+  it('書けないものは、何が悪いかを返す', () => {
+    expect(ng('{"bars":["C"],"tab":["5/0:16"]}')).toContain('読めません');
+    expect(ng('{"bars":["C"],"tab":["1/16:16"]}')).toContain('0〜15');
+    expect(ng('{"bars":["C"],"tab":["1/0+1/3:16"]}')).toContain('同じ弦');
+    expect(ng('{"bars":["C"],"tab":["1/0:8"]}')).toContain('16分音符 8 個');
+    expect(ng('{"bars":["C","F"],"tab":["1/0:16"]}')).toContain('2 小節ぶん');
+  });
+});
+
 describe('細かい位置', () => {
   it('4拍を8つに割れる (3拍半で次のコードに食い込む)', () => {
     // C - - - - F - -  →  C が5つぶん (2.5拍)、F が3つぶん (1.5拍)
