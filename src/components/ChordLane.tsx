@@ -14,9 +14,11 @@ const CARD_W = 64;
 /** 通過したカードを止めておく位置。採点が出るまで見えている必要がある */
 const PARK_X = 4;
 /** TAB 譜の線の高さ (レーンの下端から px)。4弦がいちばん下で、1弦がいちばん上 */
-const TAB_BOTTOM = 7;
-const TAB_ROW = 9;
+const TAB_BOTTOM = 11;
+const TAB_ROW = 16;
 const tabY = (str: number): number => TAB_BOTTOM + str * TAB_ROW;
+/** 線の左端に出す弦の名前。OPEN と同じ並び */
+const TAB_LABEL = ['4 G', '3 C', '2 E', '1 A'];
 
 type Props = {
   engine: TrainerEngine;
@@ -39,6 +41,7 @@ export function ChordLane({ engine, tl, anchor, verdicts }: Props) {
   const stripRef = useRef<HTMLDivElement>(null);
   const countRef = useRef<HTMLDivElement>(null);
   const cardEls = useRef(new Map<number, HTMLDivElement | null>());
+  const tabEls = useRef(new Map<HTMLElement, number>());
   const [w, setW] = useState(0);
 
   useEffect(() => {
@@ -84,6 +87,15 @@ export function ChordLane({ engine, tl, anchor, verdicts }: Props) {
       const tf = d > 0.5 ? `translateX(${d.toFixed(1)}px)` : '';
       if (el.style.transform !== tf) el.style.transform = tf;
     }
+    // TAB 譜は、弾き終えた音を薄くし、つぎに弾く音を大きくする
+    if (tabEls.current.size) {
+      let next = Infinity;
+      for (const b of tabEls.current.values()) if (b >= p - 0.02 && b < next) next = b;
+      for (const [el, b] of tabEls.current) {
+        el.classList.toggle('done', b < p - 0.02);
+        el.classList.toggle('next', b === next);
+      }
+    }
     // カウントイン中だけ、ゲートの上に残り拍を出す
     const count = countRef.current;
     if (count) {
@@ -95,7 +107,12 @@ export function ChordLane({ engine, tl, anchor, verdicts }: Props) {
 
   return (
     <div className={hasTab ? 'chordlane tab' : 'chordlane'} ref={laneRef} aria-hidden="true">
-      {hasTab && [0, 1, 2, 3].map((s) => <i key={`l${s}`} className="tabline" style={{ bottom: tabY(s) }} />)}
+      {hasTab &&
+        TAB_LABEL.map((label, s) => (
+          <i key={`l${s}`} className="tabline" style={{ bottom: tabY(s) }}>
+            <b>{label}</b>
+          </i>
+        ))}
       <i className="gatezone" style={{ left: gateX - CARD_W * 0.6, width: CARD_W * 1.2 }} />
       <i className="gate" style={{ left: gateX }} />
       <div className="gate-count" ref={countRef} style={{ left: gateX }} />
@@ -118,6 +135,10 @@ export function ChordLane({ engine, tl, anchor, verdicts }: Props) {
             h.picks.map((p) => (
               <i
                 key={`h${h.beat}-${p.str}`}
+                ref={(el) => {
+                  if (el) tabEls.current.set(el, h.beat);
+                  else for (const k of tabEls.current.keys()) if (!k.isConnected) tabEls.current.delete(k);
+                }}
                 className="tabn"
                 style={{ left: h.beat * pxPerBeat, bottom: tabY(p.str) }}
               >
