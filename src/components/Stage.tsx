@@ -2,7 +2,7 @@ import type { TrainerEngine } from '../audio/engine';
 import type { CardVerdict, ResultText } from '../core/report';
 import type { Timeline } from '../core/timeline';
 import { timingClass } from '../core/timing';
-import { ChordLane } from './ChordLane';
+import { ChordLane, TabLegend } from './ChordLane';
 import { FretMini } from './FretMini';
 
 /** タイミングのレーンに出す点。新しいものほど濃く、12個で消える */
@@ -34,6 +34,7 @@ export function Stage({ engine, tl, anchor, verdicts, chord, next, phase, dots, 
       <p className="phase">{phase}</p>
 
       <ChordLane engine={engine} tl={tl} anchor={anchor} verdicts={verdicts} />
+      <TabLegend tl={tl} />
 
       <div className="under">
         <p className="nowline">
