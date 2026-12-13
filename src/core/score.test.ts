@@ -13,6 +13,12 @@ function ok(text: string) {
   return r.score;
 }
 
+/** 3連符の位置は割り切れないので、小数の誤差を許して比べる */
+function near(got: number[], want: number[]): void {
+  expect(got).toHaveLength(want.length);
+  got.forEach((v, i) => expect(v).toBeCloseTo(want[i], 9));
+}
+
 function ng(text: string): string {
   const r = parseScore(text);
   if (r.ok) throw new Error('読めないはずが読めてしまった');
@@ -194,8 +200,8 @@ describe('ストローク', () => {
   });
 
   it('割り切れない文字数は、使える数を教えて断る', () => {
-    const e = ng('{"strum":"DDD","bars":["C"]}');
-    expect(e).toContain('3文字');
+    const e = ng('{"strum":"DDDDD","bars":["C"]}');
+    expect(e).toContain('5文字');
     expect(e).toContain('4拍');
   });
 
@@ -245,7 +251,7 @@ describe('2小節で1周するストローク (ボサノバなど)', () => {
   });
 
   it('割り切れない小節があれば、そこで断る', () => {
-    expect(ng('{"strum":"DDDD | DDD","bars":["C","F"]}')).toContain('3文字');
+    expect(ng('{"strum":"DDDD | DDDDD","bars":["C","F"]}')).toContain('5文字');
   });
 });
 
@@ -317,6 +323,117 @@ describe('主旋律', () => {
     expect(ng('{"bars":["C","F"],"melody":["C4:16"]}')).toContain('2 小節ぶん');
     expect(ng('{"sections":[{"name":"サビ","bars":["C"],"melody":["C4:12"]}]}')).toMatch(/サビ 1小節目.*12 個/);
     expect(ng('{"bars":["C"],"melody":["H4:16"]}')).toContain('「H4:16」が読めません');
+  });
+});
+
+describe('TAB 譜', () => {
+  it('「弦/フレット:16分音符の数」を打点にする。4弦が str 0、1弦が str 3', () => {
+    expect(ok('{"bars":["C"],"tab":["1/3:4 2/0:4 -:4 4/0:4"]}').hits).toEqual([
+      { beat: 0, dir: 'P', picks: [{ str: 3, fret: 3 }] },
+      { beat: 1, dir: 'P', picks: [{ str: 2, fret: 0 }] },
+      { beat: 3, dir: 'P', picks: [{ str: 0, fret: 0 }] },
+    ]);
+  });
+
+  it('"+" でつなぐと同時に鳴らす', () => {
+    expect(ok('{"bars":["C"],"tab":["4/0+3/0:16"]}').hits[0].picks).toEqual([
+      { str: 0, fret: 0 },
+      { str: 1, fret: 0 },
+    ]);
+  });
+
+  it('tab のあるセクションには全体の strum を当てない', () => {
+    const s = ok('{"strum":"DDDD","sections":[{"bars":["C"],"tab":["1/0:16"]},{"bars":["F"]}]}');
+    expect(s.hits.map((h) => [h.beat, h.dir])).toEqual([
+      [0, 'P'],
+      [4, 'D'],
+      [5, 'D'],
+      [6, 'D'],
+      [7, 'D'],
+    ]);
+  });
+
+  it('同じセクションに strum と tab は書けない', () => {
+    expect(ng('{"sections":[{"bars":["C"],"strum":"DDDD","tab":["1/0:16"]}]}')).toContain('strum と tab');
+    expect(ng('{"bars":["C"],"strum":"DDDD","tab":["1/0:16"]}')).toContain('strum と tab');
+  });
+
+  it('書けないものは、何が悪いかを返す', () => {
+    expect(ng('{"bars":["C"],"tab":["5/0:16"]}')).toContain('読めません');
+    expect(ng('{"bars":["C"],"tab":["1/16:16"]}')).toContain('0〜15');
+    expect(ng('{"bars":["C"],"tab":["1/0+1/3:16"]}')).toContain('同じ弦');
+    expect(ng('{"bars":["C"],"tab":["1/0:8"]}')).toContain('16分音符 8 個');
+    expect(ng('{"bars":["C","F"],"tab":["1/0:16"]}')).toContain('2 小節ぶん');
+  });
+});
+
+describe('TAB 譜の技法とリズム', () => {
+  it('ハンマリング・プリング・スライドは採点の打点に入れず、移る元のフレットを持つ', () => {
+    const s = ok('{"bars":["C"],"tab":["1/3:4 1/h5:4 1/p3:4 1/s7:4"]}');
+    expect(s.hits).toEqual([{ beat: 0, dir: 'P', picks: [{ str: 3, fret: 3 }] }]);
+    expect(s.legato.map((h) => h.picks![0])).toEqual([
+      { str: 3, fret: 5, tech: 'hammer', from: 3 },
+      { str: 3, fret: 3, tech: 'pull', from: 5 },
+      { str: 3, fret: 7, tech: 'slide', from: 3 },
+    ]);
+  });
+
+  it('ベンド・ビブラート・ハーモニクス・ブラッシングは弾く音として数える', () => {
+    const s = ok('{"bars":["C"],"tab":["2/5b7:4 1/3v:4 1/<12>:4 1/x:4"]}');
+    expect(s.hits.map((h) => h.picks![0])).toEqual([
+      { str: 2, fret: 5, tech: 'bend', bendTo: 7 },
+      { str: 3, fret: 3, tech: 'vibrato' },
+      { str: 3, fret: 12, tech: 'harmonic' },
+      { str: 3, fret: 0, tech: 'dead' },
+    ]);
+  });
+
+  it('小節の中のストロークはそのコードを鳴らし、その押さえ方からハンマリングできる', () => {
+    // Dsus2 から D: 2弦の0フレットから2フレットへ
+    const s = ok('{"bars":["Dsus2"],"tab":["D:4 2/h2:4 U:4 -:4"]}');
+    expect(s.hits.map((h) => [h.beat, h.dir])).toEqual([
+      [0, 'D'],
+      [2, 'U'],
+    ]);
+    expect(s.legato).toEqual([
+      { beat: 1, dir: 'P', picks: [{ str: 2, fret: 2, tech: 'hammer', from: 0 }] },
+      { beat: 3, dir: 'P', picks: [] },
+    ]);
+  });
+
+  it('"~" は伸ばすだけで、打点も休みも作らない', () => {
+    const s = ok('{"bars":["C"],"tab":["1/0:4 ~:12"]}');
+    expect(s.hits).toHaveLength(1);
+    expect(s.legato).toEqual([]);
+  });
+
+  it('長さに t を付けると3連符になる', () => {
+    const s = ok('{"bars":["C"],"tab":["4/0:2t 3/0:2t 2/0:2t -:12"]}');
+    expect(s.hits.map((h) => h.beat)).toEqual([0, 1 / 3, 2 / 3]);
+    expect(ok('{"bars":["C"],"melody":["C4:4t C4:4t C4:4t -:8"]}').notes.map((n) => n.beat)).toEqual([0, 2 / 3, 4 / 3]);
+  });
+
+  it('ストロークも3連符の文字数で書ける', () => {
+    near(ok('{"bars":["C"],"strum":"D-UD-UD-UD-U"}').hits.map((h) => h.beat), [0, 2 / 3, 1, 5 / 3, 2, 8 / 3, 3, 11 / 3]);
+  });
+
+  it('swing で8分の裏が3連符の3つ目へ寄る。セクションごとに変えられる', () => {
+    const s = ok('{"swing":true,"strum":"D-DU-UDU","sections":[{"bars":["C"]},{"bars":["F"],"swing":false}]}');
+    near(s.hits.slice(0, 6).map((h) => h.beat), [0, 1, 1 + 2 / 3, 2 + 2 / 3, 3, 3 + 2 / 3]);
+    expect(s.hits.slice(6).map((h) => h.beat)).toEqual([4, 5, 5.5, 6.5, 7, 7.5]);
+    const notes = ok('{"swing":true,"bars":["C"],"melody":["C4:2 D4:2 -:12"]}').notes;
+    near(notes.flatMap((n) => [n.beat, n.beats]), [0, 2 / 3, 2 / 3, 1 / 3]);
+  });
+
+  it('移る元が無い・向きが違う技法は、直し方を返す', () => {
+    expect(ng('{"bars":["C"],"tab":["1/h5:16"]}')).toContain('鳴っている音がありません');
+    expect(ng('{"bars":["C"],"tab":["1/5:8 1/h3:8"]}')).toContain('高いフレットへ');
+    expect(ng('{"bars":["C"],"tab":["1/3:8 1/p5:8"]}')).toContain('低いフレットへ');
+    expect(ng('{"bars":["C"],"tab":["1/3:8 -:4 1/h5:4"]}')).toContain('鳴っている音がありません');
+    expect(ng('{"bars":["C"],"tab":["2/5b9:16"]}')).toContain('1〜3 フレット');
+    expect(ng('{"bars":["C"],"tab":["1/<3>:16"]}')).toContain('ハーモニクス');
+    expect(ng('{"bars":["C"],"tab":["1/3:2x"]}')).toContain('3連符');
+    expect(ng('{"bars":["C"],"swing":"yes"}')).toContain('swing');
   });
 });
 

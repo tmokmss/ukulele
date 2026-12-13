@@ -33,7 +33,7 @@ TrainerEngine (src/audio/engine.ts)  ← React を import していない
 
 | 頻度 | 例 | 渡し方 |
 |---|---|---|
-| 毎フレーム (60Hz) | 押さえ方の図の光り方、弦ごとの鳴り、チューナーの針 | `onFrame` → `useFrame` フック → `ref.current.style` / `setAttribute` |
+| 毎フレーム (60Hz) | レーンの位置、チューナーの針 | `onFrame` → `useFrame` フック → `ref.current.style` / `setAttribute` |
 | 秒に数回 | 拍、いまのコード、残り時間 | `on('tick')` → `setState`。値が変わったときだけ emit する |
 | コード1つごと | 採点結果 | `on('result')` → `setState` |
 | 練習の開始・終了 | 結果集計、記録の保存 | `on('running')` / `on('end')` → `setState` |
@@ -48,16 +48,14 @@ TrainerEngine (src/audio/engine.ts)  ← React を import していない
 | PoC | 移行後 |
 |---|---|
 | `CHORDS`, `TEMPL`, `PRESETS` | `src/core/chords.ts` |
-| `computeChroma`, `scoreChords`, `timingClass`, `median` | `src/core/chroma.ts` (`ctx` 依存を引数 `binHz` に外出し) |
+| `timingClass`, `median` | `src/core/timing.ts` |
 | `showFeedback`, `showSummary` の文言組み立て | `src/core/report.ts` (`describeResult` / `summarize`) |
 | `store`, `S`, `saveSettings` | `src/core/storage.ts` |
 | `ensureCtx`, `useMic`, `scheduler`, `detectOnset`, `startDrill`, `loop` | `src/audio/engine.ts` |
 | `renderStage`, `drawFret`, `renderLive`, `renderHistory` … | `src/components/*.tsx` |
 | `init()` の配線 | `src/App.tsx` |
 
-DSP の定数 (`fftSize` 16384、オンセットの帯域 240〜1300Hz、しきい値 `fluxAvg * 2.2 + gate`、
-不応期 110ms、集計開始 0.32秒、倍音の重み 640Hz〜、弱い音 16%) は**すべて PoC のまま**にしてある。
-移行で挙動が変わっていないことを見るため、`src/core/chroma.test.ts` で `CHORDS` の全コードを通している。
+オンセット検出の定数 (帯域 240〜1300Hz、しきい値 `fluxAvg * 2.2 + gate`、不応期 110ms) は**PoC のまま**にしてある。
 
 CSS は PoC からそのまま `src/styles.css` へ。ID セレクタ (`#fret`, `#spark`) だけクラスに変えた。
 CSS Modules や Tailwind は入れていない。今の規模では1ファイルで足りるし、
@@ -97,26 +95,23 @@ scoreTimeline(parseScore)  ┘              └→ ChordLane / Stage
 - 飛ばしたところを「鳴らせなかった」と数えないよう、通った拍の区間を持っておく (`src/core/ranges.ts`)。
   弾き直すときは、そのコードから先の採点を捨ててから (`rewindTo`)
 
-## 左手のモードと、右手のモード
+## 採点はタイミングだけ
 
-楽譜が `strum` を持つと、Timeline に**打点** (`hits`) が乗る。
-すると採点の重心が変わる。
+採点は音の立ち上がり (オンセット) の時刻だけを見る。どのコード・どの弦を鳴らしたかは判定しない。
 
-| | コード進行の練習 | 楽譜 (ストロークあり) |
+楽譜が `strum` か `tab` を持つと、Timeline に**打点** (`hits`) が乗る。
+TAB 譜の打点は `dir: 'P'` で、弾く弦とフレット (`picks`) を持つ。採点は向きを見ないので、ストロークと同じ道を通る。
+ハンマリング・プリング・スライドは右手で弾かず、立ち上がりが弱くて拾えないので、`hits` ではなく `legato` に置いて採点から外す。
+お手本 (`Pluck.tab`) は弦ごとに鳴っている音を持ち、これらの音では弾き直さずに高さだけを変える。
+
+| | 打点なし (進行の練習、strum のない楽譜) | 打点あり (strum / tab) |
 |---|---|---|
-| 見るもの | 左手。コードが合っているか | 右手。拍どおりに鳴らせたか |
 | オンセットの寄せ先 | いちばん近い拍 | いちばん近い打点 (`nearestHit`) |
-| 採点 | コード一致・弱い弦・チェンジのズレ | 1打ごとのズレ、鳴らし漏れ、余分、強さの粒 |
-
-コード判定をするかどうかは `canJudgeChords` が決める。クロマ用の FFT は窓が約340msあるので、
-**1コードが0.5秒を切る曲では、そもそも前後が混ざって判定できない**。
-その場合は `Plan.chordJudge` が false になり、`loop()` は大きい FFT を読みに行かない
-(スマホでの負荷も下がる)。画面側も、そのあいだは音名まわりの表示を出さない。
+| 採点 | コードの入りのズレ | 1打ごとのズレ、鳴らし漏れ、余分、強さの粒 |
 
 不応期110msがオンセット検出の下限なので、16分を拾えるのは約135BPMまで。
 
-チューナー (設定画面) だけは同じ大きい FFT から基本周波数を1つ拾う (`src/core/pitch.ts`)。
-クロマは12音階に畳んでしまい「何Hzか」が残らないので、別の計算にしてある。
+大きい FFT (16384) はチューナー (設定画面) だけが使う。基本周波数を1つ拾う (`src/core/pitch.ts`)。
 開いているあいだだけ `enableTuner()` で回す。
 
 楽譜の JSON を読むのは `src/core/score.ts` だけ。書式は [score-format.md](score-format.md)。

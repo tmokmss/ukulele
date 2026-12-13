@@ -7,8 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { freqOf, pluckSamples } from './pluck';
-import { chordMidi, LIB } from '../core/chords';
-import { computeChroma, scoreChords } from '../core/chroma';
+import { chordMidi } from '../core/chords';
 import { detectPitch } from '../core/pitch';
 import { spectrumDb } from '../testing/fft';
 
@@ -68,35 +67,4 @@ describe('pluckSamples', () => {
     expect(freqOf(69)).toBeCloseTo(440, 6);
     expect(freqOf(60)).toBeCloseTo(261.626, 2);
   });
-});
-
-/**
- * お手本の和音を、アプリ自身のコード判定にかける。
- * 採点と一緒に鳴らす以上、お手本がマイクに回り込めばこの判定を通ることになるので、
- * 「狙ったコードとして聞こえる」ことは押さえておく。押さえ方を間違えていればここで落ちる。
- */
-describe('お手本の和音', () => {
-  /** ダウンストロークを1回ぶん合成する。4弦から順に少しずつずらしてなでる */
-  function strummed(chord: string): Float64Array {
-    const sig = new Float64Array(N);
-    chordMidi(chord).forEach((midi, s) => {
-      const d = pluckSamples(SR, midi);
-      const off = Math.round(s * 0.013 * SR);
-      for (let i = off; i < N; i++) sig[i] += d[i - off] * 0.25;
-    });
-    return sig;
-  }
-
-  for (const chord of LIB) {
-    it(`${chord} が ${chord} として聞こえる`, () => {
-      const chroma = new Float32Array(12);
-      const maxDb = computeChroma(spectrumDb(strummed(chord)), SR / N, chroma);
-      expect(maxDb).toBeGreaterThan(-82);
-      const scored = scoreChords(chroma);
-      expect(scored).not.toBeNull();
-      // アプリの採点と同じ判定: 1位が一致するか、僅差 (0.04) に収まっていればよい
-      const ok = scored!.best === chord || scored!.scores[chord] >= scored!.bestScore - 0.04;
-      expect(ok, `best=${scored!.best} (${scored!.bestScore.toFixed(3)}) target=${scored!.scores[chord].toFixed(3)}`).toBe(true);
-    });
-  }
 });

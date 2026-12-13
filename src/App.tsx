@@ -9,7 +9,7 @@ import { SongPanel } from './components/SongPanel';
 import { Stage, LANE_DOT_MAX, type LaneDot, type StageFeedback } from './components/Stage';
 import { SummaryPanel } from './components/SummaryPanel';
 import { Transport } from './components/Transport';
-import { median } from './core/chroma';
+import { median } from './core/timing';
 import {
   cardVerdict,
   describeResult,
@@ -21,7 +21,7 @@ import {
 import { scoreTimeline } from './core/score';
 import { findSong } from './core/songs';
 import { clearHistory, loadHistory, loadSettings, pushHistory, saveSettings } from './core/storage';
-import { buildTimeline, canJudgeChords, placeSlot, planEnd, slotIndexAt } from './core/timeline';
+import { buildTimeline, placeSlot, planEnd, slotIndexAt } from './core/timeline';
 import type { PracticeMode, Settings, TickInfo } from './core/types';
 import { useEngine, useFrame } from './hooks/useEngine';
 import { useWakeLock } from './hooks/useWakeLock';
@@ -78,8 +78,6 @@ export default function App() {
     () => (mode === 'score' && score ? scoreTimeline(score) : buildTimeline(settings.prog, settings.bpc)),
     [mode, score, settings.prog, settings.bpc],
   );
-  // 速い曲では、クロマ用の FFT の窓 (約340ms) が足りない。そのときはリズムだけ見る
-  const chordJudge = canJudgeChords(tl, settings.bpm);
   // 練習の終わり。楽譜は回数で、進行は練習時間で決まる。位置バーの目盛りもここから
   const end = useMemo(() => planEnd(tl, settings.bpm, settings.sessionSec), [tl, settings.bpm, settings.sessionSec]);
   const [anchor, setAnchor] = useState(-1);
@@ -129,16 +127,16 @@ export default function App() {
   useEffect(
     () =>
       engine.on('result', (r) => {
-        setFeedback(describeResult(r, chordJudge));
+        setFeedback(describeResult(r));
         setVerdicts((m) => {
           const next = new Map(m);
-          next.set(r.s, cardVerdict(r, chordJudge));
+          next.set(r.s, cardVerdict(r));
           // 画面から流れ去ったぶんは捨てる
           for (const k of next.keys()) if (k < r.s - VERDICT_KEEP) next.delete(k);
           return next;
         });
       }),
-    [engine, chordJudge],
+    [engine],
   );
 
   useEffect(
@@ -168,8 +166,7 @@ export default function App() {
               bpm: settings.bpm,
               bpc: mode === 'score' && score ? score.beatsPerBar : settings.bpc,
               n: sum.total,
-              okRate: sum.chordJudged ? sum.okRate : (sum.rhythm?.playRate ?? 0),
-              rhythmOnly: sum.chordJudged ? undefined : true,
+              okRate: sum.playRate,
               meanAbs: sum.meanAbs == null ? null : Math.round(sum.meanAbs),
             }),
           );
@@ -187,9 +184,9 @@ export default function App() {
     setVerdicts(new Map());
     setSummary(null);
     setFinished(false);
-    if (engine.start({ tl, bpm: settings.bpm, end, chordJudge }))
-      setFeedback({ timing: 'カウントインのあと、はじまります。', tone: null, chord: '' });
-  }, [engine, tl, settings.bpm, end, chordJudge]);
+    if (engine.start({ tl, bpm: settings.bpm, end }))
+      setFeedback({ timing: 'カウントインのあと、はじまります。', tone: null });
+  }, [engine, tl, settings.bpm, end]);
 
   const onPause = useCallback(() => {
     if (engine.isPaused) engine.resume();
@@ -303,7 +300,6 @@ export default function App() {
         phase={paused ? '一時停止中' : phaseText(tl, running ? tick : null)}
         dots={dots}
         feedback={feedback}
-        chordJudge={chordJudge}
       />
 
       <Transport

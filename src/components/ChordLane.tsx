@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { COUNT_IN, type TrainerEngine } from '../audio/engine';
 import type { CardVerdict } from '../core/report';
-import { hitsInRange, placeRange, type Timeline } from '../core/timeline';
+import { hitsInRange, legatoInRange, placeRange, type Pick, type Timeline } from '../core/timeline';
 import { useFrame } from '../hooks/useEngine';
 import { FretMini } from './FretMini';
 
@@ -13,6 +13,34 @@ const AHEAD = 4;
 const CARD_W = 64;
 /** 通過したカードを止めておく位置。採点が出るまで見えている必要がある */
 const PARK_X = 4;
+/** TAB 譜の線の高さ (レーンの下端から px)。4弦がいちばん下で、1弦がいちばん上 */
+const TAB_BOTTOM = 11;
+const TAB_ROW = 16;
+const tabY = (str: number): number => TAB_BOTTOM + str * TAB_ROW;
+/** 線の左端に出す弦の名前。OPEN と同じ並び */
+const TAB_LABEL = ['4弦', '3弦', '2弦', '1弦'];
+
+/** TAB 譜の1音の書き方。技法は TAB 譜でよく見る記号にする */
+function tabText(p: Pick): string {
+  switch (p.tech) {
+    case 'dead':
+      return '×';
+    case 'harmonic':
+      return `<${p.fret}>`;
+    case 'hammer':
+      return `h${p.fret}`;
+    case 'pull':
+      return `p${p.fret}`;
+    case 'slide':
+      return `${p.fret > (p.from ?? 0) ? '/' : '\\'}${p.fret}`;
+    case 'bend':
+      return `${p.fret}b${p.bendTo}`;
+    case 'vibrato':
+      return `${p.fret}~`;
+    default:
+      return String(p.fret);
+  }
+}
 
 type Props = {
   engine: TrainerEngine;
@@ -35,6 +63,7 @@ export function ChordLane({ engine, tl, anchor, verdicts }: Props) {
   const stripRef = useRef<HTMLDivElement>(null);
   const countRef = useRef<HTMLDivElement>(null);
   const cardEls = useRef(new Map<number, HTMLDivElement | null>());
+  const tabEls = useRef(new Map<HTMLElement, number>());
   const [w, setW] = useState(0);
 
   useEffect(() => {
@@ -60,8 +89,11 @@ export function ChordLane({ engine, tl, anchor, verdicts }: Props) {
   const last = cards[cards.length - 1];
   const from = cards.length ? cards[0].startBeat : 0;
   const to = cards.length ? last.startBeat + last.beats : 0;
-  // 楽譜がストロークを決めていれば、鳴らす位置を矢印で出す
+  // 楽譜がストロークを決めていれば、鳴らす位置を矢印で出す。TAB 譜はレーンの下に弦とフレットで出す
   const hits = useMemo(() => hitsInRange(tl, from, to), [tl, from, to]);
+  // 右手で弾かない音 (ハンマリングなど)。休みは picks が空なので描かない
+  const legato = useMemo(() => legatoInRange(tl, from, to).filter((h) => h.picks?.length), [tl, from, to]);
+  const hasTab = useMemo(() => tl.hits.some((h) => h.picks) || tl.legato.length > 0, [tl]);
 
   useFrame(engine, ({ pos, lead }) => {
     const strip = stripRef.current;
@@ -79,6 +111,15 @@ export function ChordLane({ engine, tl, anchor, verdicts }: Props) {
       const tf = d > 0.5 ? `translateX(${d.toFixed(1)}px)` : '';
       if (el.style.transform !== tf) el.style.transform = tf;
     }
+    // TAB 譜は、弾き終えた音を薄くし、つぎに弾く音を大きくする
+    if (tabEls.current.size) {
+      let next = Infinity;
+      for (const b of tabEls.current.values()) if (b >= p - 0.02 && b < next) next = b;
+      for (const [el, b] of tabEls.current) {
+        el.classList.toggle('done', b < p - 0.02);
+        el.classList.toggle('next', b === next);
+      }
+    }
     // カウントイン中だけ、ゲートの上に残り拍を出す
     const count = countRef.current;
     if (count) {
@@ -89,7 +130,13 @@ export function ChordLane({ engine, tl, anchor, verdicts }: Props) {
   });
 
   return (
-    <div className="chordlane" ref={laneRef} aria-hidden="true">
+    <div className={hasTab ? 'chordlane tab' : 'chordlane'} ref={laneRef} aria-hidden="true">
+      {hasTab &&
+        TAB_LABEL.map((label, s) => (
+          <i key={`l${s}`} className="tabline" style={{ bottom: tabY(s) }}>
+            <b>{label}</b>
+          </i>
+        ))}
       <i className="gatezone" style={{ left: gateX - CARD_W * 0.6, width: CARD_W * 1.2 }} />
       <i className="gate" style={{ left: gateX }} />
       <div className="gate-count" ref={countRef} style={{ left: gateX }} />
@@ -107,11 +154,27 @@ export function ChordLane({ engine, tl, anchor, verdicts }: Props) {
           );
         })}
 
-        {hits.map((h) => (
-          <i key={`h${h.beat}`} className={`hit h-${h.dir}`} style={{ left: h.beat * pxPerBeat }}>
-            {h.dir === 'D' ? '↓' : h.dir === 'U' ? '↑' : '×'}
-          </i>
-        ))}
+        {[...hits, ...legato].map((h) =>
+          h.picks ? (
+            h.picks.map((p) => (
+              <i
+                key={`h${h.beat}-${p.str}`}
+                ref={(el) => {
+                  if (el) tabEls.current.set(el, h.beat);
+                  else for (const k of tabEls.current.keys()) if (!k.isConnected) tabEls.current.delete(k);
+                }}
+                className={p.tech === 'hammer' || p.tech === 'pull' || p.tech === 'slide' ? 'tabn slur' : 'tabn'}
+                style={{ left: h.beat * pxPerBeat, bottom: tabY(p.str) }}
+              >
+                {tabText(p)}
+              </i>
+            ))
+          ) : (
+            <i key={`h${h.beat}`} className={`hit h-${h.dir}`} style={{ left: h.beat * pxPerBeat }}>
+              {h.dir === 'D' ? '↓' : h.dir === 'U' ? '↑' : '×'}
+            </i>
+          ),
+        )}
 
         {cards.map((c) => {
           // 採点はゲートを通過したカードに直接出す。結果が付いたカードは薄くしない
@@ -131,10 +194,7 @@ export function ChordLane({ engine, tl, anchor, verdicts }: Props) {
               <FretMini chord={c.chord} w={42} />
               <span className="nm">{c.chord}</span>
               {v && (
-                <span className="vd">
-                  {v.mark && `${v.mark} `}
-                  {v.label}
-                </span>
+<span className="vd">{v.label}</span>
               )}
             </div>
           );

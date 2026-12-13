@@ -4,7 +4,6 @@ const N_FRET = 4;
 
 /**
  * 押さえ方の図。光らせない静的な描画で、レーンのカードにも「つぎに押さえる形」にも使う。
- * 弦の鳴りの確認は StringMeter が持つ。
  * N_FRET に収まらない形は、押さえるいちばん低いフレットから描き、その番号を左に出す。
  */
 export function FretMini({ chord, w, labels = false }: { chord: string; w: number; labels?: boolean }) {

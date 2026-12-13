@@ -7,7 +7,8 @@
  *
  * 鳴らす時刻は AudioContext.currentTime 基準で、engine.ts のクリックと同じ土俵に置く。
  */
-import type { Stroke } from '../core/timeline';
+import { HARMONIC, OPEN } from '../core/chords';
+import type { Pick, Stroke } from '../core/timeline';
 
 /** 焼く長さ。これより長く伸びる音は作らない */
 const LEN_SEC = 2.0;
@@ -92,10 +93,22 @@ function renderMute(ctx: BaseAudioContext): AudioBuffer {
   return buf;
 }
 
+/** ベンドで上げきるまでの秒数と、ビブラートの速さ・深さ */
+const BEND_SEC = 0.16;
+const VIBRATO_HZ = 5.5;
+const VIBRATO_CENTS = 30;
+/** スライドで移る秒数。着く時刻にちょうど目的の高さになる */
+const SLIDE_SEC = 0.08;
+
+/** 鳴っている弦1本。ハンマリングなどは、これの高さを途中で変えて表す */
+type Voice = { src: AudioBufferSourceNode; gain: GainNode; midi: number };
+
 export class Pluck {
   private cache = new Map<number, AudioBuffer>();
   private mute: AudioBuffer | null = null;
   private out: GainNode;
+  /** 弦ごとに、いま鳴っている音。OPEN と同じ並び */
+  private voices: (Voice | null)[] = [null, null, null, null];
 
   constructor(
     private ctx: AudioContext,
@@ -125,6 +138,35 @@ export class Pluck {
     s.start(t);
   }
 
+  /** 弦を弾き直す。同じ弦で鳴っていた音は、そこで止まる */
+  private sound(t: number, str: number, midi: number, gain: number): Voice {
+    this.damp(t, str);
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.buf(midi);
+    const g = this.ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g);
+    g.connect(this.out);
+    src.start(t);
+    const v = { src, gain: g, midi };
+    this.voices[str] = v;
+    return v;
+  }
+
+  /** その弦の音を止める。指で触れて止めたくらいの速さで消す */
+  private damp(t: number, str: number): void {
+    const v = this.voices[str];
+    if (!v) return;
+    v.gain.gain.setTargetAtTime(0, t, 0.012);
+    v.src.stop(t + 0.1);
+    this.voices[str] = null;
+  }
+
+  private muted(t: number, vol: number): void {
+    if (!this.mute) this.mute = renderMute(this.ctx);
+    this.fire(t, this.mute, vol);
+  }
+
   /**
    * コードを1回弾く。
    * ダウンは4弦から1弦へ、アップは1弦から4弦へ、少しずつずらしてなでる。
@@ -132,8 +174,8 @@ export class Pluck {
    */
   strum(t: number, midi: number[], dir: Stroke, vol: number): void {
     if (dir === 'x') {
-      if (!this.mute) this.mute = renderMute(this.ctx);
-      this.fire(t, this.mute, vol);
+      for (let s = 0; s < 4; s++) this.damp(t, s);
+      this.muted(t, vol);
       return;
     }
     if (midi.length < 4) return;
@@ -143,8 +185,71 @@ export class Pluck {
     order.forEach((s, k) => {
       // アップは弦をなで切らないことが多いので、低い弦ほど弱くする
       const gain = down ? 1 : 0.55 + 0.15 * k;
-      this.fire(t + k * spread, this.buf(midi[s]), gain * 0.9 * vol);
+      this.sound(t + k * spread, s, midi[s], gain * 0.9 * vol);
     });
+  }
+
+  /**
+   * TAB 譜の音を弾く。picks が空なら、鳴っている音をすべて止める (休み)。
+   * ハンマリング・プリング・スライドは弾き直さず、鳴っている音の高さだけを変える
+   */
+  tab(t: number, picks: Pick[], vol: number): void {
+    if (!picks.length) {
+      for (let s = 0; s < 4; s++) this.damp(t, s);
+      return;
+    }
+    for (const p of picks) {
+      const midi = OPEN[p.str] + p.fret;
+      switch (p.tech) {
+        case 'dead':
+          this.damp(t, p.str);
+          this.muted(t, 0.5 * vol);
+          break;
+        case 'harmonic':
+          this.sound(t, p.str, OPEN[p.str] + HARMONIC[p.fret], 0.6 * vol);
+          break;
+        case 'hammer':
+        case 'pull':
+        case 'slide': {
+          const v = this.voices[p.str];
+          if (!v) {
+            this.sound(t, p.str, midi, 0.5 * vol);
+            break;
+          }
+          const rate = v.src.playbackRate;
+          const to = Math.pow(2, (midi - v.midi) / 12);
+          if (p.tech === 'slide') {
+            const from = Math.pow(2, (OPEN[p.str] + (p.from ?? p.fret) - v.midi) / 12);
+            rate.setValueAtTime(from, Math.max(this.ctx.currentTime, t - SLIDE_SEC));
+            rate.linearRampToValueAtTime(to, t);
+          } else {
+            rate.setValueAtTime(to, t);
+          }
+          break;
+        }
+        case 'bend': {
+          const v = this.sound(t, p.str, midi, 0.9 * vol);
+          const up = Math.pow(2, ((p.bendTo ?? p.fret) - p.fret) / 12);
+          v.src.playbackRate.setValueAtTime(1, t + 0.04);
+          v.src.playbackRate.linearRampToValueAtTime(up, t + 0.04 + BEND_SEC);
+          break;
+        }
+        case 'vibrato': {
+          const v = this.sound(t, p.str, midi, 0.9 * vol);
+          const lfo = this.ctx.createOscillator();
+          lfo.frequency.value = VIBRATO_HZ;
+          const depth = this.ctx.createGain();
+          depth.gain.value = VIBRATO_CENTS;
+          lfo.connect(depth);
+          depth.connect(v.src.detune);
+          lfo.start(t + 0.12);
+          lfo.stop(t + LEN_SEC);
+          break;
+        }
+        default:
+          this.sound(t, p.str, midi, 0.9 * vol);
+      }
+    }
   }
 
   /**
@@ -169,6 +274,7 @@ export class Pluck {
   }
 
   dispose(): void {
+    this.voices.fill(null);
     this.out.disconnect();
     this.cache.clear();
     this.mute = null;

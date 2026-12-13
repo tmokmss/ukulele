@@ -51,7 +51,7 @@ export function Adjust({ settings, patch, canAutoCalib, onAutoCalib }: Props) {
         <output htmlFor="sens">{settings.sens}</output>
       </div>
       <p className="note">
-        ストロークが拾われないときは上げて、雑音で反応するときは下げてください。先にチューニングを合わせておくとコード判定が正確になります。
+        ストロークが拾われないときは上げて、雑音で反応するときは下げてください。
       </p>
     </section>
   );
